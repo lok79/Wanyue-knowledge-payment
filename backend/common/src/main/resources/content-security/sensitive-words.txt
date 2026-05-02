@@ -1,0 +1,9 @@
+# One sensitive word per line.
+# Lines starting with # are treated as comments.
+赌博
+诈骗
+违法
+色情
+辱骂
+
+

@@ -1,0 +1,23 @@
+{
+  "name": "云知课堂",
+  "appid": "__UNI__WANYUE_M01",
+  "description": "知识付费平台用户端 M01",
+  "versionName": "0.1.0",
+  "versionCode": "100",
+  "transformPx": false,
+  "h5": {
+    "title": "云知课堂",
+    "router": {
+      "mode": "hash"
+    },
+    "devServer": {
+      "port": 5173,
+      "proxy": {
+        "/api": {
+          "target": "http://localhost:8080",
+          "changeOrigin": true
+        }
+      }
+    }
+  }
+}

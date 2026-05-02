@@ -1,0 +1,705 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>AliPlayer</title>
+    <link rel="stylesheet" href="https://g.alicdn.com/apsara-media-box/imp-web-player/2.35.4/skins/default/aliplayer-min.css" />
+    <style>
+      html,
+      body {
+        margin: 0;
+        width: 100%;
+        height: 100%;
+        background: #0f172a;
+      }
+
+      body {
+        overflow: hidden;
+        font-family: "Microsoft YaHei", sans-serif;
+      }
+
+      #player-root,
+      #J_prismPlayer {
+        width: 100%;
+        height: 100%;
+      }
+
+      #player-root {
+        position: relative;
+      }
+
+      .subtitle-layer {
+        position: absolute;
+        left: 5%;
+        right: 5%;
+        bottom: 72px;
+        z-index: 4;
+        display: none;
+        pointer-events: none;
+        text-align: center;
+      }
+
+      .subtitle-layer__text {
+        display: inline-block;
+        max-width: 100%;
+        padding: 8px 12px;
+        border-radius: 12px;
+        background: rgba(15, 23, 42, 0.78);
+        color: #f8fafc;
+        font-size: 15px;
+        line-height: 1.6;
+        text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
+        box-shadow: 0 8px 24px rgba(15, 23, 42, 0.22);
+        white-space: pre-wrap;
+        word-break: break-word;
+      }
+
+      .status {
+        position: absolute;
+        inset: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 24px;
+        color: #e5e7eb;
+        font-size: 14px;
+        line-height: 1.7;
+        text-align: center;
+        background: #0f172a;
+        z-index: 5;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="player-root">
+      <div id="J_prismPlayer"></div>
+      <div id="subtitleLayer" class="subtitle-layer">
+        <div id="subtitleText" class="subtitle-layer__text"></div>
+      </div>
+      <div id="status" class="status">正在初始化阿里云播放器...</div>
+    </div>
+
+    <script src="https://g.alicdn.com/apsara-media-box/imp-web-player/2.35.4/aliplayer-min.js"></script>
+    <script src="./aliplayer-config.local.js"></script>
+    <script>
+      ;(() => {
+        const ACCESS_TOKEN_KEY = 'wanyue_access_token'
+        const MESSAGE_SOURCE = 'wanyue-aliplayer-frame'
+        const aliplayerConfig = window.__WANYUE_ALIPLAYER__ || {}
+        const ALIPLAYER_LICENSE_DOMAIN = String(aliplayerConfig.domain || 'lok779.icu').trim()
+        const ALIPLAYER_LICENSE_KEY = String(aliplayerConfig.key || '').trim()
+        const statusNode = document.getElementById('status')
+        const subtitleLayerNode = document.getElementById('subtitleLayer')
+        const subtitleTextNode = document.getElementById('subtitleText')
+        const params = new URLSearchParams(window.location.search)
+        const lessonId = Number(params.get('lessonId') || 0)
+        const courseId = Number(params.get('courseId') || 0)
+        let player = null
+        let progressTimer = null
+        let reportTimer = null
+        let lesson = null
+        let lastProgressTime = null
+        let lastPlaying = false
+        let pendingWatchedRanges = []
+        let reporting = false
+        let sessionStopped = false
+        let subtitleCues = []
+        let subtitleTimer = null
+        let subtitleUrlLoaded = ''
+        let subtitleLoadKey = ''
+
+        function showStatus(message) {
+          if (statusNode) {
+            statusNode.textContent = message
+            statusNode.style.display = 'flex'
+          }
+        }
+
+        function hideStatus() {
+          if (statusNode) {
+            statusNode.style.display = 'none'
+          }
+        }
+
+        function hideSubtitle() {
+          if (subtitleTextNode) {
+            subtitleTextNode.textContent = ''
+          }
+          if (subtitleLayerNode) {
+            subtitleLayerNode.style.display = 'none'
+          }
+        }
+
+        function showSubtitle(text) {
+          if (!subtitleLayerNode || !subtitleTextNode || !text) {
+            return
+          }
+          subtitleTextNode.textContent = text
+          subtitleLayerNode.style.display = 'block'
+        }
+
+        function postToParent(type, payload = {}) {
+          window.parent.postMessage({
+            source: MESSAGE_SOURCE,
+            type,
+            lessonId,
+            ...payload,
+          }, window.location.origin)
+        }
+
+        function getAccessToken() {
+          try {
+            return localStorage.getItem(ACCESS_TOKEN_KEY) || ''
+          } catch {
+            return ''
+          }
+        }
+
+        async function request(path, options = {}) {
+          const token = getAccessToken()
+          if (!token) {
+            sessionStopped = true
+            stopPlaybackReporting()
+            postToParent('unauthorized', { message: '未找到登录状态，请重新登录后再试。' })
+            throw new Error('未找到登录状态，请重新登录后再试。')
+          }
+          const response = await fetch(path, {
+            ...options,
+            headers: {
+              Authorization: `Bearer ${token}`,
+              ...(options.headers || {}),
+            },
+          })
+          const envelope = await response.json()
+          if (response.status === 401 || envelope.code === 'A0001' || envelope.code === 'A0002' || envelope.code === 'A0003') {
+            sessionStopped = true
+            stopPlaybackReporting()
+            postToParent('unauthorized', { message: envelope.message || '登录已过期，请重新登录' })
+            throw new Error(envelope.message || '登录已过期，请重新登录')
+          }
+          if (!response.ok || envelope.code !== '0') {
+            throw new Error(envelope.message || '请求失败')
+          }
+          return envelope.data
+        }
+
+        function getPlayerSnapshot() {
+          if (!player || !lesson) {
+            return null
+          }
+          const currentTime = Math.max(0, Math.round(player.getCurrentTime ? player.getCurrentTime() : 0))
+          const playerDuration = Math.max(0, Math.round(player.getDuration ? player.getDuration() : 0))
+          const configuredDuration = Math.max(0, Math.round(lesson.durationSec || 0))
+          const duration = Math.max(playerDuration, configuredDuration, currentTime)
+          const progressPercent = duration > 0 ? Math.min(100, Math.round((currentTime / duration) * 100)) : 0
+          return { currentTime, duration, progressPercent }
+        }
+
+        function reportProgress() {
+          if (sessionStopped) {
+            return
+          }
+          const snapshot = getPlayerSnapshot()
+          if (!snapshot) {
+            return
+          }
+          const { currentTime, duration, progressPercent } = snapshot
+          const watchedRanges = []
+          if (lastPlaying && lastProgressTime !== null) {
+            const start = Math.min(lastProgressTime, currentTime)
+            const end = Math.max(lastProgressTime, currentTime)
+            const delta = end - start
+            if (delta > 0 && delta <= 10) {
+              watchedRanges.push([start, end])
+              pendingWatchedRanges.push([start, end])
+            }
+          }
+          lastProgressTime = currentTime
+          postToParent('progress', { currentTime, duration, progressPercent, watchedRanges })
+        }
+
+        function startProgressTimer() {
+          if (sessionStopped) {
+            return
+          }
+          stopProgressTimer()
+          progressTimer = window.setInterval(reportProgress, 1000)
+          reportTimer = window.setInterval(() => {
+            void flushProgress(false)
+          }, 5000)
+        }
+
+        function stopProgressTimer() {
+          if (progressTimer) {
+            window.clearInterval(progressTimer)
+            progressTimer = null
+          }
+          if (reportTimer) {
+            window.clearInterval(reportTimer)
+            reportTimer = null
+          }
+        }
+
+        function stopSubtitleTimer() {
+          if (subtitleTimer) {
+            window.clearInterval(subtitleTimer)
+            subtitleTimer = null
+          }
+        }
+
+        function startSubtitleTimer() {
+          stopSubtitleTimer()
+          subtitleTimer = window.setInterval(updateSubtitleByPlayer, 250)
+          updateSubtitleByPlayer()
+        }
+
+        function disposePlayer() {
+          stopSubtitleTimer()
+          hideSubtitle()
+          if (player && typeof player.dispose === 'function') {
+            player.dispose()
+          } else if (player && typeof player.destroy === 'function') {
+            player.destroy()
+          }
+          player = null
+        }
+
+        function buildTextTracks(playAuthData) {
+          const candidates = resolveSubtitleUrls(playAuthData, lesson)
+          if (!candidates.length) {
+            return undefined
+          }
+          return [{
+            kind: 'subtitles',
+            label: '中文字幕',
+            src: candidates[0],
+            srclang: 'zh-CN',
+            default: true,
+          }]
+        }
+
+        function resolveSubtitleUrls(playAuthData, lessonDetail) {
+          const candidates = []
+          const push = (value) => {
+            if (typeof value !== 'string') return
+            const trimmed = value.trim()
+            if (!trimmed) return
+            if (!candidates.includes(trimmed)) candidates.push(trimmed)
+          }
+          if (playAuthData) push(playAuthData.subtitleVttUrl)
+          if (lessonDetail) push(lessonDetail.subtitleVttUrl)
+          if (lessonId > 0) {
+            push(`/static/ai-assets/lesson-${lessonId}/lesson.vtt`)
+            push(`/ai-assets/lesson-${lessonId}/lesson.vtt`)
+          }
+          return candidates
+        }
+
+        function stopPlaybackReporting() {
+          stopProgressTimer()
+          stopSubtitleTimer()
+          lastPlaying = false
+          lastProgressTime = null
+        }
+
+        function stopAllActivity() {
+          sessionStopped = true
+          stopPlaybackReporting()
+          disposePlayer()
+        }
+
+        function parseSubtitleTimestamp(value) {
+          const normalized = String(value || '').trim().replace(',', '.')
+          const parts = normalized.split(':')
+          if (parts.length !== 3) {
+            return NaN
+          }
+          const hours = Number(parts[0])
+          const minutes = Number(parts[1])
+          const seconds = Number(parts[2])
+          if (!Number.isFinite(hours) || !Number.isFinite(minutes) || !Number.isFinite(seconds)) {
+            return NaN
+          }
+          return hours * 3600 + minutes * 60 + seconds
+        }
+
+        function parseVttContent(content) {
+          const blocks = String(content || '')
+            .replace(/\r/g, '')
+            .split(/\n\s*\n/)
+            .map(item => item.trim())
+            .filter(Boolean)
+          const cues = []
+
+          for (const block of blocks) {
+            if (block === 'WEBVTT') {
+              continue
+            }
+            const lines = block.split('\n').map(item => item.trim()).filter(Boolean)
+            if (!lines.length) {
+              continue
+            }
+
+            let timeLineIndex = lines.findIndex(line => line.includes('-->'))
+            if (timeLineIndex < 0) {
+              continue
+            }
+            const timeLine = lines[timeLineIndex]
+            const textLines = lines.slice(timeLineIndex + 1)
+            if (!textLines.length) {
+              continue
+            }
+
+            const timeParts = timeLine.split('-->').map(item => item.trim())
+            if (timeParts.length < 2) {
+              continue
+            }
+            const start = parseSubtitleTimestamp(timeParts[0].split(' ')[0])
+            const end = parseSubtitleTimestamp(timeParts[1].split(' ')[0])
+            if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) {
+              continue
+            }
+            cues.push({
+              start,
+              end,
+              text: textLines.join('\n'),
+            })
+          }
+
+          return cues
+        }
+
+        function looksLikeVtt(text) {
+          if (typeof text !== 'string') return false
+          const head = text.replace(/^﻿/, '').trim().slice(0, 64).toUpperCase()
+          if (!head.startsWith('WEBVTT')) return false
+          if (head.startsWith('<!DOCTYPE') || head.startsWith('<HTML')) return false
+          return text.includes('-->')
+        }
+
+        async function tryFetchSubtitle(url) {
+          const response = await fetch(url, { credentials: 'omit' })
+          if (!response.ok) {
+            return { ok: false, reason: `HTTP ${response.status}` }
+          }
+          const text = await response.text()
+          if (!looksLikeVtt(text)) {
+            const headSample = text.replace(/\s+/g, ' ').trim().slice(0, 80)
+            return { ok: false, reason: `内容不是 WEBVTT (开头: ${headSample || '空响应'})` }
+          }
+          const cues = parseVttContent(text)
+          if (!cues.length) {
+            return { ok: false, reason: '解析后字幕条数为 0' }
+          }
+          return { ok: true, cues }
+        }
+
+        async function loadSubtitles(candidates) {
+          const list = Array.isArray(candidates) ? candidates.filter(Boolean) : []
+          if (!list.length) {
+            subtitleCues = []
+            subtitleUrlLoaded = ''
+            subtitleLoadKey = ''
+            hideSubtitle()
+            postToParent('subtitle-error', { message: '未配置字幕地址' })
+            return
+          }
+          const loadKey = list.join('|')
+          if (subtitleLoadKey === loadKey && subtitleCues.length > 0) {
+            return
+          }
+          subtitleLoadKey = loadKey
+          subtitleCues = []
+          hideSubtitle()
+          postToParent('subtitle-loading', { subtitleUrl: list[0], candidates: list })
+          const failures = []
+          for (const url of list) {
+            try {
+              const result = await tryFetchSubtitle(url)
+              if (result.ok) {
+                subtitleUrlLoaded = url
+                subtitleCues = result.cues
+                postToParent('subtitle-ready', {
+                  subtitleUrl: url,
+                  cueCount: subtitleCues.length,
+                  triedCount: failures.length + 1,
+                })
+                updateSubtitleByPlayer()
+                return
+              }
+              failures.push(`${url} -> ${result.reason}`)
+              console.warn('[AliPlayer] subtitle candidate failed:', url, result.reason)
+            } catch (error) {
+              const reason = error instanceof Error ? error.message : '未知错误'
+              failures.push(`${url} -> ${reason}`)
+              console.warn('[AliPlayer] subtitle fetch error:', url, error)
+            }
+          }
+          subtitleUrlLoaded = ''
+          postToParent('subtitle-error', {
+            subtitleUrl: list[0],
+            message: `字幕加载失败：${failures.join('； ')}`,
+            failures,
+          })
+        }
+
+        function updateSubtitleByPlayer() {
+          if (!player || !subtitleCues.length) {
+            hideSubtitle()
+            return
+          }
+          const currentTime = Math.max(0, Number(player.getCurrentTime ? player.getCurrentTime() : 0))
+          const cue = subtitleCues.find(item => currentTime >= item.start && currentTime <= item.end)
+          if (!cue) {
+            hideSubtitle()
+            return
+          }
+          showSubtitle(cue.text)
+        }
+
+        function isLicenseDomainMatched() {
+          const host = (window.location.hostname || '').trim().toLowerCase()
+          const licenseDomain = ALIPLAYER_LICENSE_DOMAIN.trim().toLowerCase()
+          return !!host && !!licenseDomain && (host === licenseDomain || host.endsWith(`.${licenseDomain}`))
+        }
+
+        async function flushProgress(force) {
+          if (sessionStopped) {
+            return
+          }
+          const snapshot = getPlayerSnapshot()
+          if (!snapshot || !courseId || !lessonId || reporting) {
+            return
+          }
+          reporting = true
+          const watchedRanges = pendingWatchedRanges
+          pendingWatchedRanges = []
+          try {
+            const data = await request('/api/learn/v1/progress/report', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+              },
+              body: JSON.stringify({
+                courseId,
+                lessonId,
+                progressSec: snapshot.currentTime,
+                progressPercent: snapshot.progressPercent,
+                lastPositionSec: snapshot.currentTime,
+                durationSec: snapshot.duration,
+                watchedRanges,
+              }),
+            })
+            postToParent('saved', data)
+          } catch (error) {
+            pendingWatchedRanges = watchedRanges.concat(pendingWatchedRanges)
+            if (force) {
+              const message = error instanceof Error ? error.message : '进度保存失败'
+              postToParent('save-error', { message })
+            }
+          } finally {
+            reporting = false
+          }
+        }
+
+        function bindPlayerEvents(playAuthData, fallbackMode) {
+          if (!player) {
+            return
+          }
+          if (!window.Aliplayer) {
+            throw new Error('阿里云播放器脚本加载失败。')
+          }
+
+          player.on('ready', () => {
+            hideStatus()
+            void loadSubtitles(resolveSubtitleUrls(playAuthData, lesson))
+            if (lesson && lesson.progressSec > 0) {
+              window.setTimeout(() => {
+                try {
+                  player.seek && player.seek(lesson.progressSec)
+                } catch (_) {}
+              }, 200)
+            }
+            postToParent('ready')
+            reportProgress()
+            startProgressTimer()
+            startSubtitleTimer()
+          })
+
+          player.on('play', () => {
+            lastPlaying = true
+            lastProgressTime = player.getCurrentTime ? Math.max(0, Math.round(player.getCurrentTime())) : null
+          })
+
+          player.on('pause', () => {
+            reportProgress()
+            postToParent('paused')
+            void flushProgress(false)
+            lastPlaying = false
+            lastProgressTime = player.getCurrentTime ? Math.max(0, Math.round(player.getCurrentTime())) : null
+          })
+
+          player.on('seeked', () => {
+            lastProgressTime = player.getCurrentTime ? Math.max(0, Math.round(player.getCurrentTime())) : null
+            updateSubtitleByPlayer()
+          })
+
+          player.on('ended', () => {
+            reportProgress()
+            postToParent('ended', { currentTime: lesson ? lesson.durationSec : 0, progressPercent: 100 })
+            void flushProgress(true)
+          })
+
+          player.on('error', () => {
+            if (!fallbackMode && playAuthData?.playUrl) {
+              disposePlayer()
+              const mismatch = !isLicenseDomainMatched()
+              const message = mismatch
+                ? `当前页面域名 ${window.location.hostname || 'unknown'} 与播放器授权域名 ${ALIPLAYER_LICENSE_DOMAIN} 不一致，已切换到回退播放模式。`
+                : '播放凭证模式初始化失败，正在切换到播放地址模式。'
+              showStatus(message)
+              window.setTimeout(() => {
+                hideStatus()
+                initPlayerBySource(playAuthData, true)
+              }, 1200)
+              return
+            }
+            const message = fallbackMode
+              ? '视频地址可获取，但播放器仍初始化失败，请检查阿里云转码状态或浏览器控制台日志。'
+              : '阿里云播放器初始化失败，请稍后重试。'
+            showStatus(message)
+            postToParent('error', { message })
+          })
+        }
+
+        function initPlayerByPlayAuth(playAuthData) {
+          if (!window.Aliplayer) {
+            throw new Error('阿里云播放器脚本加载失败。')
+          }
+          player = new window.Aliplayer({
+            id: 'J_prismPlayer',
+            license: {
+              domain: ALIPLAYER_LICENSE_DOMAIN,
+              key: ALIPLAYER_LICENSE_KEY,
+            },
+            vid: playAuthData.vodVideoId,
+            playauth: playAuthData.playAuth,
+            width: '100%',
+            height: '100%',
+            autoplay: false,
+            preload: true,
+            useH5Prism: true,
+            playsinline: true,
+            textTracks: buildTextTracks(playAuthData),
+          })
+
+          console.info('[AliPlayer] license domain:', ALIPLAYER_LICENSE_DOMAIN, 'page host:', window.location.hostname)
+          bindPlayerEvents(playAuthData, false)
+        }
+
+        function initPlayerBySource(playAuthData, fallbackMode) {
+          if (!window.Aliplayer) {
+            throw new Error('阿里云播放器脚本加载失败。')
+          }
+          const playUrl = playAuthData && playAuthData.playUrl ? playAuthData.playUrl : ''
+          player = new window.Aliplayer({
+            id: 'J_prismPlayer',
+            source: playUrl,
+            width: '100%',
+            height: '100%',
+            autoplay: false,
+            preload: true,
+            useH5Prism: true,
+            playsinline: true,
+            textTracks: buildTextTracks(playAuthData),
+          })
+          bindPlayerEvents(playAuthData, fallbackMode)
+        }
+
+        async function bootstrap() {
+          if (!lessonId) {
+            showStatus('缺少 lessonId，无法加载播放器。')
+            postToParent('error', { message: '缺少 lessonId，无法加载播放器。' })
+            return
+          }
+          try {
+            const [lessonDetail, playAuthData] = await Promise.all([
+              request(`/api/learn/v1/lesson/${lessonId}`),
+              request(`/api/learn/v1/lesson/${lessonId}/play-auth`),
+            ])
+            lesson = lessonDetail
+            void loadSubtitles(resolveSubtitleUrls(playAuthData, lessonDetail))
+            if (!playAuthData?.vodVideoId) {
+              throw new Error('接口未返回阿里云 VideoId，无法加载播放器。')
+            }
+            if (!playAuthData?.playAuth && !playAuthData?.playUrl) {
+              throw new Error('接口未返回播放凭证或播放地址，无法初始化播放器。')
+            }
+            if (playAuthData.playAuth) {
+              initPlayerByPlayAuth(playAuthData)
+              return
+            }
+            if (playAuthData.playUrl) {
+              initPlayerBySource(playAuthData, true)
+              return
+            }
+            throw new Error('播放器初始化失败，缺少可用播放参数。')
+          } catch (error) {
+            const message = error instanceof Error ? error.message : '播放器初始化失败'
+            showStatus(message)
+            postToParent('error', { message })
+          }
+        }
+
+        window.addEventListener('message', (event) => {
+          if (event.origin !== window.location.origin) {
+            return
+          }
+          const data = event.data || {}
+          if (data.source !== 'wanyue-study-page') {
+            return
+          }
+          if (data.type === 'stop') {
+            stopAllActivity()
+            return
+          }
+          if (data.type === 'set-rate' && player && player.setSpeed) {
+            try {
+              player.setSpeed(Number(data.rate) || 1)
+            } catch (_) {}
+          }
+          if (data.type === 'pause' && player && player.pause) {
+            try {
+              player.pause()
+            } catch (_) {}
+          }
+          if (data.type === 'play' && player && player.play) {
+            try {
+              player.play()
+            } catch (_) {}
+          }
+          if (data.type === 'seek' && player && player.seek) {
+            try {
+              const target = Math.max(0, Math.round(Number(data.time) || 0))
+              player.seek(target)
+              lastProgressTime = target
+            } catch (_) {}
+          }
+          if (data.type === 'flush-progress') {
+            reportProgress()
+            void flushProgress(true)
+          }
+        })
+
+        window.addEventListener('beforeunload', () => {
+          reportProgress()
+          void flushProgress(true)
+          stopAllActivity()
+        })
+
+        bootstrap()
+      })()
+    </script>
+  </body>
+</html>

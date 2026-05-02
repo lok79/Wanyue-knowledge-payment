@@ -1,0 +1,119 @@
+server:
+  port: ${SERVER_PORT:8080}
+
+spring:
+  config:
+    import: optional:file:./backend/shared-public-url.yml,optional:file:./shared-public-url.yml
+  application:
+    name: app-server
+  servlet:
+    multipart:
+      max-file-size: ${COURSE_VIDEO_MAX_FILE_SIZE:1024MB}
+      max-request-size: ${COURSE_VIDEO_MAX_REQUEST_SIZE:1024MB}
+  datasource:
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    url: jdbc:mysql://${MYSQL_HOST:127.0.0.1}:${MYSQL_PORT:3306}/${MYSQL_DATABASE:wanyue_knowledge_payment}?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true
+    username: ${MYSQL_USERNAME:root}
+    password: ${MYSQL_PASSWORD:}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+
+xxl:
+  job:
+    enabled: ${XXL_JOB_ENABLED:true}
+    admin:
+      addresses: ${XXL_JOB_ADMIN_ADDRESSES:http://127.0.0.1:8081/xxl-job-admin}
+    accessToken: ${XXL_JOB_ACCESS_TOKEN:}
+    executor:
+      appname: ${XXL_JOB_EXECUTOR_APPNAME:wanyue-app-server}
+      address: ${XXL_JOB_EXECUTOR_ADDRESS:}
+      ip: ${XXL_JOB_EXECUTOR_IP:}
+      port: ${XXL_JOB_EXECUTOR_PORT:9999}
+      logpath: ${XXL_JOB_EXECUTOR_LOGPATH:./backend/runtime/xxl-job-logs}
+      logretentiondays: ${XXL_JOB_EXECUTOR_LOG_RETENTION_DAYS:30}
+
+wanyue:
+  jwt:
+    secret: ${JWT_SECRET:}
+    access-expire-seconds: ${JWT_ACCESS_EXPIRE_SECONDS:604800}
+    refresh-expire-seconds: ${JWT_REFRESH_EXPIRE_SECONDS:2592000}
+  order:
+    expire-minutes: ${WANYUE_ORDER_EXPIRE_MINUTES:15}
+    close-delay-ms: ${WANYUE_ORDER_CLOSE_DELAY_MS:60000}
+    close-initial-delay-ms: ${WANYUE_ORDER_CLOSE_INITIAL_DELAY_MS:60000}
+  sms:
+    provider: ${WANYUE_SMS_PROVIDER:aliyun-auth}
+    debug-return-code: ${WANYUE_SMS_DEBUG_RETURN_CODE:false}
+    expire-seconds: ${WANYUE_SMS_EXPIRE_SECONDS:300}
+    cooldown-seconds: ${WANYUE_SMS_COOLDOWN_SECONDS:60}
+    aliyun-auth:
+      access-key-id: ${WANYUE_SMS_ACCESS_KEY_ID:}
+      access-key-secret: ${WANYUE_SMS_ACCESS_KEY_SECRET:}
+      endpoint: ${WANYUE_SMS_ENDPOINT:dypnsapi.aliyuncs.com}
+      scheme-name: ${WANYUE_SMS_SCHEME_NAME:默认}
+      sign-name: ${WANYUE_SMS_SIGN_NAME:速通互联验证码}
+      template-code: ${WANYUE_SMS_TEMPLATE_CODE:100001}
+      country-code: ${WANYUE_SMS_COUNTRY_CODE:86}
+  wechat:
+    mock-enabled: ${WANYUE_WECHAT_MOCK_ENABLED:false}
+    app-id: ${WANYUE_WECHAT_APP_ID:}
+    app-secret: ${WANYUE_WECHAT_APP_SECRET:}
+    h5-callback-url: ${WANYUE_WECHAT_H5_CALLBACK_URL:${wanyue.shared.public-base-url:http://localhost:8080}/api/auth/v1/wechat/h5/callback}
+  oss:
+    endpoint: ${WANYUE_OSS_ENDPOINT:oss-cn-guangzhou.aliyuncs.com}
+    bucket: ${WANYUE_OSS_BUCKET:lok779}
+    access-key-id: ${WANYUE_OSS_ACCESS_KEY_ID:}
+    access-key-secret: ${WANYUE_OSS_ACCESS_KEY_SECRET:}
+    public-base-url: ${WANYUE_OSS_PUBLIC_BASE_URL:https://lok779.oss-cn-guangzhou.aliyuncs.com}
+    dir-prefix: ${WANYUE_OSS_DIR_PREFIX:wanyue}
+    policy-expire-seconds: ${WANYUE_OSS_POLICY_EXPIRE_SECONDS:300}
+    max-file-size-bytes: ${WANYUE_OSS_MAX_FILE_SIZE_BYTES:10485760}
+  vod:
+    region-id: ${WANYUE_VOD_REGION_ID:ap-southeast-1}
+    access-key-id: ${WANYUE_VOD_ACCESS_KEY_ID:}
+    access-key-secret: ${WANYUE_VOD_ACCESS_KEY_SECRET:}
+    play-auth-expire-seconds: ${ALIYUN_VOD_PLAY_AUTH_EXPIRE_SECONDS:${WANYUE_VOD_PLAYAUTH_EXPIRE_SECONDS:3600}}
+  tencent-hunyuan:
+    secret-id: ${WANYUE_TENCENT_HUNYUAN_SECRET_ID:${TENCENTCLOUD_SECRET_ID:}}
+    secret-key: ${WANYUE_TENCENT_HUNYUAN_SECRET_KEY:${TENCENTCLOUD_SECRET_KEY:}}
+    token: ${WANYUE_TENCENT_HUNYUAN_TOKEN:${TENCENTCLOUD_TOKEN:}}
+    region: ${WANYUE_TENCENT_HUNYUAN_REGION:ap-guangzhou}
+    action: ${WANYUE_TENCENT_HUNYUAN_ACTION:TextToImageLite}
+    version: ${WANYUE_TENCENT_HUNYUAN_VERSION:2022-12-29}
+    resolution: ${WANYUE_TENCENT_HUNYUAN_RESOLUTION:1024:1024}
+    logo-add: ${WANYUE_TENCENT_HUNYUAN_LOGO_ADD:0}
+    request-timeout-seconds: ${WANYUE_TENCENT_HUNYUAN_REQUEST_TIMEOUT_SECONDS:30}
+  wechat-pay:
+    app-id: ${WANYUE_WECHAT_PAY_APP_ID:}
+    mch-id: ${WANYUE_WECHAT_PAY_MCH_ID:}
+    merchant-serial-number: ${WANYUE_WECHAT_PAY_MERCHANT_SERIAL_NUMBER:}
+    private-key-path: ${WANYUE_WECHAT_PAY_PRIVATE_KEY_PATH:./cert/apiclient_key.pem}
+    private-key: ${WANYUE_WECHAT_PAY_PRIVATE_KEY:}
+    api-v3-key: ${WANYUE_WECHAT_PAY_API_V3_KEY:}
+    notify-url: ${WANYUE_WECHAT_PAY_NOTIFY_URL:${wanyue.shared.public-base-url:http://localhost:8080}/api/pay/v1/callback/wechat}
+    refund-notify-url: ${WANYUE_WECHAT_PAY_REFUND_NOTIFY_URL:}
+    platform-public-key: ${WANYUE_WECHAT_PAY_PLATFORM_PUBLIC_KEY:}
+    platform-public-key-path: ${WANYUE_WECHAT_PAY_PLATFORM_PUBLIC_KEY_PATH:}
+    platform-certificate-cache-path: ${WANYUE_WECHAT_PAY_PLATFORM_CERTIFICATE_CACHE_PATH:./backend/runtime/wechat-platform-certificates.json}
+    auto-download-platform-certificates: ${WANYUE_WECHAT_PAY_AUTO_DOWNLOAD_PLATFORM_CERTIFICATES:true}
+    local-auto-success: ${WANYUE_WECHAT_PAY_LOCAL_AUTO_SUCCESS:false}
+  alipay:
+    mode: ${ALIPAY_MODE:sandbox}
+    sandbox:
+      app-id: ${ALIPAY_SANDBOX_APP_ID:}
+      gateway-url: ${ALIPAY_SANDBOX_GATEWAY_URL:https://openapi-sandbox.dl.alipaydev.com/gateway.do}
+      private-key: ${ALIPAY_SANDBOX_PRIVATE_KEY:}
+      alipay-public-key: ${ALIPAY_SANDBOX_PUBLIC_KEY:}
+      notify-url: ${ALIPAY_SANDBOX_NOTIFY_URL:${wanyue.shared.public-base-url:http://localhost:8080}/api/pay/v1/callback/alipay}
+      return-url: ${ALIPAY_SANDBOX_RETURN_URL:http://localhost:5173/#/pages/pay/result}
+    production:
+      app-id: ${ALIPAY_PROD_APP_ID:}
+      gateway-url: ${ALIPAY_PROD_GATEWAY_URL:https://openapi.alipay.com/gateway.do}
+      private-key: ${ALIPAY_PROD_PRIVATE_KEY:}
+      alipay-public-key: ${ALIPAY_PROD_PUBLIC_KEY:}
+      notify-url: ${ALIPAY_PROD_NOTIFY_URL:}
+      return-url: ${ALIPAY_PROD_RETURN_URL:http://localhost:5173/#/pages/pay/result}

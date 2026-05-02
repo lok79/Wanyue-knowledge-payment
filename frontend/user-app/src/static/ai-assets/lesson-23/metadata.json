@@ -1,0 +1,20 @@
+﻿{
+    "lessonId":  23,
+    "sourceMediaUrl":  "http://vod.lok779.icu/customerTrans/3402665c766f0c542090384c80e0b9cd/1e1b85d6-19db4570282-0005-5dd3-3ab-79667.mp4",
+    "transcriptModel":  "paraformer-v2",
+    "summaryModel":  "qwen-turbo",
+    "taskId":  null,
+    "transcriptionUrl":  null,
+    "reusedTranscript":  true,
+    "publicUrlBase":  "/ai-assets/lesson-23",
+    "files":  {
+                  "rawJson":  "transcript.raw.json",
+                  "transcriptTxt":  "transcript.txt",
+                  "srt":  "lesson.srt",
+                  "vtt":  "lesson.vtt",
+                  "summaryMd":  "summary.md",
+                  "summaryJson":  "summary.json",
+                  "sql":  "upsert-course-lesson-ai-asset.sql"
+              },
+    "generatedAt":  "2026-05-01T20:16:53"
+}

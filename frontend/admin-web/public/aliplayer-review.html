@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>课程审核播放器</title>
+    <link rel="stylesheet" href="https://g.alicdn.com/apsara-media-box/imp-web-player/2.35.4/skins/default/aliplayer-min.css" />
+    <style>
+      html,
+      body {
+        margin: 0;
+        width: 100%;
+        height: 100%;
+        background: #0f172a;
+      }
+
+      body {
+        overflow: hidden;
+        font-family: "PingFang SC", "Microsoft YaHei", sans-serif;
+      }
+
+      #player-root,
+      #J_prismPlayer {
+        width: 100%;
+        height: 100%;
+      }
+
+      .status {
+        position: absolute;
+        inset: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 24px;
+        color: #e5e7eb;
+        font-size: 14px;
+        line-height: 1.8;
+        text-align: center;
+        background: #0f172a;
+        z-index: 5;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="player-root">
+      <div id="J_prismPlayer"></div>
+      <div id="status" class="status">正在初始化阿里云播放器...</div>
+    </div>
+
+    <script src="https://g.alicdn.com/apsara-media-box/imp-web-player/2.35.4/aliplayer-min.js"></script>
+    <script src="./aliplayer-config.local.js"></script>
+    <script>
+      ;(() => {
+        const SESSION_KEY = 'wanyue-admin-web-session'
+        const RUNTIME_KEY = 'wanyue-admin-web-runtime'
+        const aliplayerConfig = window.__WANYUE_ALIPLAYER__ || {}
+        const ALIPLAYER_LICENSE_DOMAIN = String(aliplayerConfig.domain || 'lok779.icu').trim()
+        const ALIPLAYER_LICENSE_KEY = String(aliplayerConfig.key || '').trim()
+        const params = new URLSearchParams(window.location.search)
+        const courseId = Number(params.get('courseId') || 0)
+        const lessonId = Number(params.get('lessonId') || 0)
+        const statusNode = document.getElementById('status')
+        let player = null
+
+        function showStatus(message) {
+          if (statusNode) {
+            statusNode.textContent = message
+            statusNode.style.display = 'flex'
+          }
+        }
+
+        function hideStatus() {
+          if (statusNode) {
+            statusNode.style.display = 'none'
+          }
+        }
+
+        function isLicenseDomainMatched() {
+          const host = (window.location.hostname || '').trim().toLowerCase()
+          const licenseDomain = ALIPLAYER_LICENSE_DOMAIN.trim().toLowerCase()
+          return !!host && !!licenseDomain && (host === licenseDomain || host.endsWith(`.${licenseDomain}`))
+        }
+
+        function getAccessToken() {
+          try {
+            const session = JSON.parse(localStorage.getItem(SESSION_KEY) || '{}')
+            return (session.accessToken || '').trim()
+          } catch {
+            return ''
+          }
+        }
+
+        function getBaseUrl() {
+          try {
+            const runtime = JSON.parse(localStorage.getItem(RUNTIME_KEY) || '{}')
+            return (runtime.baseUrl || window.location.origin).trim()
+          } catch {
+            return window.location.origin
+          }
+        }
+
+        async function request(path) {
+          const token = getAccessToken()
+          if (!token) {
+            throw new Error('管理员登录已失效，请重新登录后刷新页面。')
+          }
+          const response = await fetch(`${getBaseUrl()}${path}`, {
+            headers: {
+              Authorization: `Bearer ${token}`,
+            },
+          })
+          const payload = await response.json().catch(() => ({}))
+          if (!response.ok || payload.code !== '0') {
+            throw new Error(payload.message || '播放器初始化失败')
+          }
+          return payload.data
+        }
+
+        function bindPlayerEvents(data, fallbackMode) {
+          if (!player) {
+            return
+          }
+          player.on('ready', hideStatus)
+          if (!window.Aliplayer) {
+            throw new Error('阿里云播放器脚本加载失败。')
+          }
+          player.on('error', () => {
+            if (!fallbackMode && data?.playUrl) {
+              if (!isLicenseDomainMatched()) {
+                showStatus(`当前页面域名 ${window.location.hostname || 'unknown'} 与播放器授权域名 ${ALIPLAYER_LICENSE_DOMAIN} 不一致，已切换到回退播放模式。`)
+              } else {
+                showStatus('播放凭证模式初始化失败，正在切换到播放地址模式。')
+              }
+              disposePlayer()
+              window.setTimeout(() => {
+                hideStatus()
+                initPlayerBySource(data.playUrl, true)
+              }, 1200)
+              return
+            }
+            showStatus(fallbackMode
+              ? '视频地址可获取，但播放器仍初始化失败，请检查阿里云转码状态或浏览器控制台日志。'
+              : '阿里云播放器初始化失败，请稍后重试。')
+          })
+        }
+
+        function disposePlayer() {
+          if (player && typeof player.dispose === 'function') {
+            player.dispose()
+          } else if (player && typeof player.destroy === 'function') {
+            player.destroy()
+          }
+          player = null
+        }
+
+        function initPlayerByPlayAuth(data) {
+          if (!window.Aliplayer) {
+            throw new Error('阿里云播放器脚本加载失败。')
+          }
+          player = new window.Aliplayer({
+            id: 'J_prismPlayer',
+            license: {
+              domain: ALIPLAYER_LICENSE_DOMAIN,
+              key: ALIPLAYER_LICENSE_KEY,
+            },
+            vid: data.vodVideoId,
+            playauth: data.playAuth,
+            width: '100%',
+            height: '100%',
+            autoplay: false,
+            preload: true,
+            useH5Prism: true,
+            playsinline: true,
+          })
+          bindPlayerEvents(data, false)
+        }
+
+        function initPlayerBySource(playUrl, fallbackMode) {
+          if (!window.Aliplayer) {
+            throw new Error('阿里云播放器脚本加载失败。')
+          }
+          player = new window.Aliplayer({
+            id: 'J_prismPlayer',
+            source: playUrl,
+            width: '100%',
+            height: '100%',
+            autoplay: false,
+            preload: true,
+            useH5Prism: true,
+            playsinline: true,
+          })
+          bindPlayerEvents({ playUrl }, fallbackMode)
+        }
+
+        async function bootstrap() {
+          if (!courseId || !lessonId) {
+            showStatus('缺少 courseId 或 lessonId，无法加载视频。')
+            return
+          }
+          try {
+            const data = await request(`/api/admin/v1/courses/${courseId}/lessons/${lessonId}/play-auth`)
+            if (!data?.vodVideoId) {
+              throw new Error('接口未返回阿里云 VideoId，无法加载视频。')
+            }
+            if (!data?.playAuth && !data?.playUrl) {
+              throw new Error('接口未返回播放凭证或播放地址，无法初始化播放器。')
+            }
+            if (data.playAuth) {
+              initPlayerByPlayAuth(data)
+              return
+            }
+            if (data.playUrl) {
+              initPlayerBySource(data.playUrl, true)
+              return
+            }
+            throw new Error('播放器初始化失败，缺少可用播放参数。')
+          } catch (error) {
+            showStatus(error instanceof Error ? error.message : '播放器初始化失败')
+          }
+        }
+
+        window.addEventListener('beforeunload', () => {
+          disposePlayer()
+        })
+
+        bootstrap()
+      })()
+    </script>
+  </body>
+</html>

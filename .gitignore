@@ -1,0 +1,40 @@
+.idea/
+.vscode/
+.claude/
+.dev/
+.DS_Store
+
+# Dependencies and build outputs
+node_modules/
+dist/
+target/
+**/node_modules/
+**/dist/
+**/target/
+
+# Logs
+*.log
+gitleaks-report.json
+backend/logs/
+
+# Local env and secrets
+.env
+.env.*
+!.env.example
+!.env.player.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+
+# Runtime cache / generated files
+backend/runtime/wechat-platform-certificates.json
+frontend/admin-web/public/aliplayer-config.local.js
+frontend/user-app/src/static/aliplayer-config.local.js
+
+# Local-only resources
+微信支付资源包/
+
+# Keep if docs are local-only notes
+docs/
